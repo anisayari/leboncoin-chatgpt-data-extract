@@ -53,8 +53,10 @@ def save_figure(fig, output_dir: Path, name: str) -> None:
     try:
         fig.write_image(str(png_path), width=1400, height=800, scale=2)
         print(f"[OK] HTML + PNG: {name}")
-    except Exception:
-        print(f"[OK] HTML: {name} (PNG non exporte, installer kaleido==0.2.1)")
+    except OSError:
+        print(f"[OK] HTML: {name} (échec d’écriture du PNG, vérifier le dossier de sortie)")
+    except (ImportError, ValueError, RuntimeError):
+        print(f"[OK] HTML: {name} (PNG non exporté, vérifier kaleido==0.2.1)")
 
 
 def to_numeric(series: pd.Series) -> pd.Series:
@@ -87,7 +89,10 @@ def load_data(base_dir: Path, input_glob: str) -> tuple[pd.DataFrame, list[Path]
 
     frames = []
     for csv_path in csv_files:
-        df = pd.read_csv(csv_path, dtype={"id": "string", "arrondissement": "string"})
+        df = pd.read_csv(
+            csv_path, keep_default_na=False,
+            dtype={"id": "string", "arrondissement": "string", "date_publication": "string"},
+        )
         missing = [c for c in required_cols if c not in df.columns]
         if missing:
             raise ValueError(f"{csv_path.name} — colonnes manquantes {missing}")
@@ -103,7 +108,7 @@ def load_data(base_dir: Path, input_glob: str) -> tuple[pd.DataFrame, list[Path]
         df_all[col] = to_numeric(df_all[col])
 
     df_all["date_publication"] = pd.to_datetime(
-        df_all["date_publication"], format="mixed", errors="coerce", utc=True
+        df_all["date_publication"], format="mixed", dayfirst=True, errors="coerce", utc=True
     )
     df_all["arrondissement"] = (
         df_all["arrondissement"].str.strip()
@@ -232,14 +237,15 @@ def main() -> None:
     fig.update_layout(template="plotly_white", xaxis_title="Surface (m2)", yaxis_title="Prix (EUR)")
     save_figure(fig, output_dir, "05_prix_vs_surface")
 
-    box_df = df[df["nb_pieces"].notna()].copy()
-    box_df["nb_pieces"] = box_df["nb_pieces"].astype(int).astype(str)
+    # Une fraction ne doit pas être classée dans la catégorie entière inférieure.
+    box_df = df[df["nb_pieces"] > 0].sort_values("nb_pieces").copy()
+    box_df["nb_pieces"] = box_df["nb_pieces"].map(lambda value: f"{value:g}")
     fig = px.box(
         box_df,
         x="nb_pieces",
         y="prix_m2",
         color="nb_pieces",
-        title="Variance du prix au m2 par nombre de pieces",
+        title="Distribution du prix au m2 par nombre de pieces",
         points=False,
     )
     fig.update_layout(

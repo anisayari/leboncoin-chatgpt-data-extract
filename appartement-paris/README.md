@@ -33,6 +33,10 @@ les concatene et deduplique par `id` (on garde la version la plus recente de l'a
 Les deux codes postaux `75016` et `75116` correspondent au même
 arrondissement. Ils sont regroupés sous `75016`. À date égale, la dernière
 ligne lue l’emporte. Une date absente ne remplace jamais une date connue.
+Les dates locales suivent le format jour/mois/année, les horodatages ISO
+sont comparés en UTC. Les identifiants restent du texte, y compris `NA`.
+Le graphique par nombre de pièces conserve les fractions positives sans
+les arrondir à l’entier inférieur.
 Les graphiques historiques ont été générés avant cette correction.
 La commande ci-dessus permet de les recalculer.
 

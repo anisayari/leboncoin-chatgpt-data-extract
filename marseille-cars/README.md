@@ -24,8 +24,17 @@ Les lignes sans identifiant, marque, modèle, année, kilométrage ou prix
 exploitables sont écartées. Le script garde une annonce par identifiant,
 en privilégiant la date de publication la plus récente. À date égale
 ou en l’absence de date, la dernière ligne valide l’emporte.
+Les dates locales suivent le format jour/mois/année. Les dates ISO avec
+fuseau horaire sont comparées en UTC. Les codes comme `001` et `NA`
+restent du texte.
 
-Les chiffres ci-dessous tiennent compte de la déduplication. Les graphiques
+Le classement des modèles et les distributions de prix regroupent chaque
+couple marque-modèle séparément. Deux marques utilisant le même nom de
+modèle ne partagent donc plus leurs prix. En cas d’égalité, le tri se fait
+par marque puis par modèle.
+
+Les chiffres ci-dessous tiennent compte de la déduplication.
+Le nombre historique de modèles correspond aux libellés sans la marque. Les graphiques
 historiques du dépôt ont été générés avant celle-ci. La commande de la
 section 11 permet de les recalculer.
 

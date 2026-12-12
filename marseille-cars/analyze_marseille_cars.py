@@ -52,15 +52,20 @@ def save_figure(fig, output_dir: Path, name: str) -> None:
     try:
         fig.write_image(str(png_path), width=1400, height=800, scale=2)
         print(f"[OK] HTML + PNG: {name}")
-    except Exception:
-        print(f"[OK] HTML: {name} (PNG non exporte, installer kaleido)")
+    except OSError:
+        print(f"[OK] HTML: {name} (échec d’écriture du PNG, vérifier le dossier de sortie)")
+    except (ImportError, ValueError, RuntimeError):
+        print(f"[OK] HTML: {name} (PNG non exporté, vérifier kaleido==0.2.1)")
 
 
 def load_data(csv_path: Path) -> pd.DataFrame:
     if not csv_path.exists():
         raise FileNotFoundError(f"CSV introuvable: {csv_path}")
 
-    df = pd.read_csv(csv_path, dtype={"id": "string"})
+    df = pd.read_csv(
+        csv_path, keep_default_na=False,
+        dtype={"id": "string", "marque": "string", "modele": "string", "date_publication": "string"},
+    )
     required = ["id", "marque", "modele", "annee", "km", "prix_eur"]
     missing = [column for column in required if column not in df]
     if missing:
@@ -77,12 +82,24 @@ def load_data(csv_path: Path) -> pd.DataFrame:
     df = df[(df["prix_eur"] > 0) & (df["km"] >= 0)].copy()
     if "date_publication" in df:
         df["date_publication"] = pd.to_datetime(
-            df["date_publication"], format="mixed", errors="coerce", utc=True
+            df["date_publication"], format="mixed", dayfirst=True, errors="coerce", utc=True
         )
         df = df.sort_values("date_publication", kind="stable", na_position="first")
     # Une annonce republiée ne doit pas peser davantage dans les statistiques.
     df = df.drop_duplicates(subset="id", keep="last")
     return df
+
+
+def model_comparison(df: pd.DataFrame, limit: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Le classement et les prix doivent porter sur les mêmes couples marque-modèle."""
+    keys = ["marque", "modele"]
+    ranking = (
+        df.groupby(keys, sort=True).size().reset_index(name="annonces")
+        .sort_values("annonces", ascending=False, kind="stable").head(limit).copy()
+    )
+    ranking["libelle"] = ranking["marque"] + " · " + ranking["modele"]
+    prices = ranking.merge(df[keys + ["prix_eur"]], on=keys, validate="one_to_many")
+    return ranking, prices
 
 
 def main() -> None:
@@ -94,7 +111,8 @@ def main() -> None:
         raise SystemExit("Aucune annonce automobile valide dans le CSV.")
 
     print(f"CSV charge: {args.input}")
-    print(f"Lignes: {len(df)} | Marques: {df['marque'].nunique()} | Modeles: {df['modele'].nunique()}")
+    model_count = len(df[["marque", "modele"]].drop_duplicates())
+    print(f"Lignes: {len(df)} | Marques: {df['marque'].nunique()} | Modeles: {model_count}")
 
     top_brands = df["marque"].value_counts().head(args.top_brands).reset_index()
     top_brands.columns = ["marque", "annonces"]
@@ -110,18 +128,17 @@ def main() -> None:
     fig.update_layout(template="plotly_white", xaxis_title="Marque", yaxis_title="Nb annonces")
     save_figure(fig, output_dir, "01_marques_plus_representees")
 
-    top_models = df["modele"].value_counts().head(args.top_models).reset_index()
-    top_models.columns = ["modele", "annonces"]
+    top_models, price_by_model = model_comparison(df, args.top_models)
     fig = px.bar(
         top_models,
-        x="modele",
+        x="libelle",
         y="annonces",
         title=f"Top {args.top_models} modeles les plus representes",
         text_auto=True,
         color="annonces",
         color_continuous_scale="Teal",
     )
-    fig.update_layout(template="plotly_white", xaxis_title="Modele", yaxis_title="Nb annonces")
+    fig.update_layout(template="plotly_white", xaxis_title="Marque et modele", yaxis_title="Nb annonces")
     save_figure(fig, output_dir, "02_modeles_plus_representes")
 
     top_brand_names = top_brands["marque"].head(min(8, len(top_brands))).tolist()
@@ -171,20 +188,18 @@ def main() -> None:
     )
     save_figure(fig, output_dir, "04_marques_plus_cheres")
 
-    top_models_list = df["modele"].value_counts().head(args.top_models).index.tolist()
-    price_by_model = df[df["modele"].isin(top_models_list)].copy()
     fig = px.box(
         price_by_model,
-        x="modele",
+        x="libelle",
         y="prix_eur",
-        color="modele",
-        title=f"Variance des prix par modele (top {args.top_models})",
+        color="libelle",
+        title=f"Distribution des prix par modele (top {args.top_models})",
         points=False,
     )
     fig.update_layout(
         template="plotly_white",
         showlegend=False,
-        xaxis_title="Modele",
+        xaxis_title="Marque et modele",
         yaxis_title="Prix (EUR)",
     )
     save_figure(fig, output_dir, "05_variance_prix_par_modele")
