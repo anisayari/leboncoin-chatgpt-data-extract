@@ -30,18 +30,24 @@ python3 appartement-paris/analyze_paris_apartments.py \
 Le script charge automatiquement tous les CSV de `appartement-paris/*.csv`,
 les concatene et deduplique par `id` (on garde la version la plus recente de l'annonce).
 
+Les deux codes postaux `75016` et `75116` correspondent au même
+arrondissement. Ils sont regroupés sous `75016`. À date égale, la dernière
+ligne lue l’emporte. Une date absente ne remplace jamais une date connue.
+Les graphiques historiques ont été générés avant cette correction.
+La commande ci-dessus permet de les recalculer.
+
 ## 2) Snapshot actuel
 
 Sur les fichiers presents actuellement:
 
 - Lignes brutes concatenees: `1904`
 - Annonces uniques apres deduplication: `1407`
-- Arrondissements couverts: `21`
+- Arrondissements couverts: `20`
 - Prix median: `170 000 EUR`
 - Quartiles prix (Q1 / Q3): `130 000 EUR` / `205 000 EUR`
 - Surface mediane: `17 m2`
-- Prix median au m2: `10 045.45 EUR/m2`
-- Correlation prix/surface: `0.760`
+- Prix median au m2: `10 083.33 EUR/m2`
+- Correlation prix/surface: `0.758`
 
 Lecture rapide:
 
@@ -53,10 +59,10 @@ Lecture rapide:
 
 Lecture textuelle complementaire:
 
-- Le **prix median a 170 000 EUR** est proche de la moyenne (`164 383 EUR`), ce qui indique une distribution assez compacte dans ce perimetre de prix.
+- Le **prix median a 170 000 EUR** est proche de la moyenne (`164 573 EUR`), ce qui indique une distribution assez compacte dans ce perimetre de prix.
 - 50% des annonces se situent entre **130k EUR** et **205k EUR** dans ce snapshot.
 - La **surface mediane a 17 m2** confirme une forte presence de petites surfaces dans l'extraction actuelle.
-- La correlation **prix/surface de 0.760** confirme un lien positif important entre surface et prix.
+- La correlation **prix/surface de 0.758** confirme un lien positif important entre surface et prix.
 
 ## 3) Annonces par arrondissement
 

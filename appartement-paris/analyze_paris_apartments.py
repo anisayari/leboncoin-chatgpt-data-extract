@@ -38,7 +38,10 @@ def parse_args() -> argparse.Namespace:
         default=225000.0,
         help="Prix max conserve dans l'analyse (EUR).",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.min_arr_listings < 1 or not 0 < args.max_price < float("inf"):
+        parser.error("Le seuil et le plafond doivent être strictement positifs.")
+    return args
 
 
 def save_figure(fig, output_dir: Path, name: str) -> None:
@@ -57,11 +60,10 @@ def save_figure(fig, output_dir: Path, name: str) -> None:
 def to_numeric(series: pd.Series) -> pd.Series:
     cleaned = (
         series.astype(str)
-        .str.replace("\u00a0", "", regex=False)
-        .str.replace(" ", "", regex=False)
+        .str.replace(r"\s+", "", regex=True)
         .str.replace(",", ".", regex=False)
     )
-    return pd.to_numeric(cleaned, errors="coerce")
+    return pd.to_numeric(cleaned, errors="coerce").replace([float("inf"), -float("inf")], None).astype(float)
 
 
 def load_data(base_dir: Path, input_glob: str) -> tuple[pd.DataFrame, list[Path]]:
@@ -69,14 +71,6 @@ def load_data(base_dir: Path, input_glob: str) -> tuple[pd.DataFrame, list[Path]
     csv_files = [p for p in csv_files if p.is_file()]
     if not csv_files:
         raise FileNotFoundError(f"Aucun CSV trouve avec le pattern {input_glob} dans {base_dir}")
-
-    frames = []
-    for csv_path in csv_files:
-        df = pd.read_csv(csv_path)
-        df["source_csv"] = csv_path.name
-        frames.append(df)
-
-    df_all = pd.concat(frames, ignore_index=True)
 
     required_cols = [
         "id",
@@ -90,22 +84,41 @@ def load_data(base_dir: Path, input_glob: str) -> tuple[pd.DataFrame, list[Path]
         "date_publication",
         "lien",
     ]
-    missing = [c for c in required_cols if c not in df_all.columns]
-    if missing:
-        raise ValueError(f"Colonnes manquantes: {missing}")
+
+    frames = []
+    for csv_path in csv_files:
+        df = pd.read_csv(csv_path, dtype={"id": "string", "arrondissement": "string"})
+        missing = [c for c in required_cols if c not in df.columns]
+        if missing:
+            raise ValueError(f"{csv_path.name} — colonnes manquantes {missing}")
+        df["source_csv"] = csv_path.name
+        frames.append(df)
+
+    df_all = pd.concat(frames, ignore_index=True)
+    # Les extractions concaténées peuvent contenir des lignes d'en-tête.
+    df_all["id"] = df_all["id"].str.strip()
+    df_all = df_all[df_all["id"].notna() & ~df_all["id"].isin(["", "id"])].copy()
 
     for col in ["prix", "surface_m2", "nb_pieces", "nb_chambres"]:
         df_all[col] = to_numeric(df_all[col])
 
-    df_all["date_publication"] = pd.to_datetime(df_all["date_publication"], errors="coerce")
-    df_all["arrondissement"] = df_all["arrondissement"].astype(str).str.strip()
+    df_all["date_publication"] = pd.to_datetime(
+        df_all["date_publication"], format="mixed", errors="coerce", utc=True
+    )
+    df_all["arrondissement"] = (
+        df_all["arrondissement"].str.strip()
+        .replace({"75116": "75016", "": "Inconnu"})
+        .fillna("Inconnu")
+    )
     df_all["dpe"] = df_all["dpe"].astype(str).str.strip().str.upper()
     df_all["dpe"] = df_all["dpe"].replace({"": "NA", "NAN": "NA"})
     df_all["type_vendeur"] = df_all["type_vendeur"].astype(str).str.strip().str.lower()
     df_all["type_vendeur"] = df_all["type_vendeur"].replace({"": "unknown", "nan": "unknown"})
 
     # Garder la derniere version de chaque annonce id.
-    df_all = df_all.sort_values("date_publication").drop_duplicates(subset=["id"], keep="last")
+    df_all = df_all.sort_values(
+        "date_publication", kind="stable", na_position="first"
+    ).drop_duplicates(subset=["id"], keep="last")
 
     df = df_all[(df_all["prix"] > 0) & (df_all["surface_m2"] > 0)].copy()
     df["prix_m2"] = df["prix"] / df["surface_m2"]
@@ -119,6 +132,9 @@ def main() -> None:
     output_dir = args.output_dir
     df, csv_files = load_data(base_dir, args.input_glob)
     df = df[df["prix"] <= args.max_price].copy()
+
+    if df.empty:
+        raise SystemExit("Aucune annonce valide sous le plafond demandé.")
 
     print("CSV charges:")
     for csv_path in csv_files:
@@ -235,7 +251,8 @@ def main() -> None:
     save_figure(fig, output_dir, "06_variance_prix_m2_par_pieces")
 
     dpe_order = ["A", "B", "C", "D", "E", "F", "G", "N", "V", "NA"]
-    dpe_counts = df["dpe"].value_counts().rename_axis("dpe").reset_index(name="annonces")
+    dpe = df["dpe"].where(df["dpe"].isin(dpe_order), "NA")
+    dpe_counts = dpe.value_counts().rename_axis("dpe").reset_index(name="annonces")
     dpe_counts["dpe"] = pd.Categorical(dpe_counts["dpe"], categories=dpe_order, ordered=True)
     dpe_counts = dpe_counts.sort_values("dpe")
     fig = px.bar(

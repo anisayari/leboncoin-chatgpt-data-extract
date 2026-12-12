@@ -20,29 +20,27 @@ python3 -m pip install -r requirements.txt
 
 ## 1) Chargement des donnees
 
-```python
-import pandas as pd
+Les lignes sans identifiant, marque, modèle, année, kilométrage ou prix
+exploitables sont écartées. Le script garde une annonce par identifiant,
+en privilégiant la date de publication la plus récente. À date égale
+ou en l’absence de date, la dernière ligne valide l’emporte.
 
-df = pd.read_csv("marseille-cars/marseille-cars.csv")
-for col in ["annee", "km", "prix_eur"]:
-    df[col] = pd.to_numeric(df[col], errors="coerce")
-
-df = df.dropna(subset=["marque", "modele", "annee", "km", "prix_eur"])
-df = df[(df["prix_eur"] > 0) & (df["km"] >= 0)]
-```
+Les chiffres ci-dessous tiennent compte de la déduplication. Les graphiques
+historiques du dépôt ont été générés avant celle-ci. La commande de la
+section 11 permet de les recalculer.
 
 ## 2) Apercu du dataset
 
-- Lignes: `2300`
+- Lignes brutes `2 300`, annonces uniques `2 095`
 - Marques: `40`
-- Modeles: `617`
-- Prix moyen: `21 879 EUR`
+- Modeles: `616`
+- Prix moyen: `22 068 EUR`
 - Prix median: `18 390 EUR`
-- Quartiles prix (Q1 / Q3): `13 397.5 EUR` / `24 415 EUR`
-- Km moyen: `70 283`
-- Km median: `57 056`
+- Quartiles prix (Q1 / Q3): `13 490 EUR` / `24 390 EUR`
+- Km moyen: `69 439`
+- Km median: `56 000`
 - Annee mediane: `2021`
-- Correlation prix/km: `-0.345`
+- Correlation prix/km: `-0.337`
 
 Lecture rapide:
 - Marche fortement concentre sur des marques generalistes.
@@ -50,9 +48,9 @@ Lecture rapide:
 - Relation negative nette entre prix et kilometrage.
 
 Lecture textuelle complementaire:
-- Le **prix median a 18 390 EUR** est plus robuste que la moyenne (`21 879 EUR`) car la moyenne est tiree vers le haut par les annonces premium/luxe.
-- 50% des annonces se situent entre **13.4k EUR** et **24.4k EUR**, ce qui donne une zone de marche "coeur" assez lisible.
-- Le kilometrage median a **57 056 km** et l'annee mediane **2021** indiquent un stock majoritairement recent.
+- Le **prix median a 18 390 EUR** est plus robuste que la moyenne (`22 068 EUR`) car la moyenne est tiree vers le haut par les annonces premium/luxe.
+- 50% des annonces se situent entre **13.5k EUR** et **24.4k EUR**, ce qui donne une zone de marche "coeur" assez lisible.
+- Le kilometrage median a **56 000 km** et l'annee mediane **2021** indiquent un stock majoritairement recent.
 - En volume, Peugeot, Renault, Citroen et Volkswagen dominent, ce qui structure fortement la dynamique de prix locale.
 
 ## 3) Marques les plus representees

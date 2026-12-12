@@ -78,7 +78,7 @@ Chaque dossier d'analyse contient:
 
 ## Indicateurs cles actuels (prix medians)
 
-- Marseille Cars: **18 390 EUR** (2300 annonces nettoyees)
+- Marseille Cars: **18 390 EUR** (2 095 identifiants uniques sur 2 300 lignes)
 - Appartement Paris: **170 000 EUR** (1407 annonces uniques apres deduplication, capees a 225k EUR)
 
 Lecture textuelle rapide:
@@ -106,10 +106,15 @@ Ce qu'on peut apprendre:
 
 ![Appartement Paris - prix m2 par arrondissement](appartement-paris/outputs/02_prix_m2_par_arrondissement.png)
 
+Les graphiques enregistrés dans `outputs/` illustrent l’extraction initiale.
+Pour recalculer les graphiques avec la déduplication et le regroupement des
+deux codes postaux du 16e arrondissement, exécutez les commandes ci-dessous.
+
 ## Lancer les analyses
 
 ```bash
 python3 -m pip install -r requirements.txt
+python3 -m unittest -v
 
 python3 marseille-cars/analyze_marseille_cars.py \
   --input marseille-cars/marseille-cars.csv \

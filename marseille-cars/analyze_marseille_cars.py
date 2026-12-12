@@ -37,7 +37,10 @@ def parse_args() -> argparse.Namespace:
         default=10,
         help="Seuil min d'annonces pour calculer les marques les plus cheres",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if min(args.top_brands, args.top_models, args.min_brand_listings) < 1:
+        parser.error("Les tailles des classements et le seuil doivent être positifs.")
+    return args
 
 
 def save_figure(fig, output_dir: Path, name: str) -> None:
@@ -57,14 +60,28 @@ def load_data(csv_path: Path) -> pd.DataFrame:
     if not csv_path.exists():
         raise FileNotFoundError(f"CSV introuvable: {csv_path}")
 
-    df = pd.read_csv(csv_path)
-    for col in ["annee", "km", "prix_eur"]:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df = pd.read_csv(csv_path, dtype={"id": "string"})
+    required = ["id", "marque", "modele", "annee", "km", "prix_eur"]
+    missing = [column for column in required if column not in df]
+    if missing:
+        raise ValueError(f"{csv_path.name} — colonnes manquantes {missing}")
 
-    df["marque"] = df["marque"].astype(str).str.strip()
-    df["modele"] = df["modele"].astype(str).str.strip()
-    df = df.dropna(subset=["marque", "modele", "prix_eur", "km", "annee"])
-    df = df[(df["prix_eur"] > 0) & (df["km"] >= 0)]
+    for col in ["annee", "km", "prix_eur"]:
+        text = df[col].astype("string").str.replace(r"\s+", "", regex=True)
+        df[col] = pd.to_numeric(text.str.replace(",", ".", regex=False), errors="coerce")
+        df[col] = df[col].replace([float("inf"), -float("inf")], pd.NA)
+
+    for col in ["id", "marque", "modele"]:
+        df[col] = df[col].astype("string").str.strip().replace("", pd.NA)
+    df = df.dropna(subset=required)
+    df = df[(df["prix_eur"] > 0) & (df["km"] >= 0)].copy()
+    if "date_publication" in df:
+        df["date_publication"] = pd.to_datetime(
+            df["date_publication"], format="mixed", errors="coerce", utc=True
+        )
+        df = df.sort_values("date_publication", kind="stable", na_position="first")
+    # Une annonce republiée ne doit pas peser davantage dans les statistiques.
+    df = df.drop_duplicates(subset="id", keep="last")
     return df
 
 
@@ -72,6 +89,9 @@ def main() -> None:
     args = parse_args()
     df = load_data(args.input)
     output_dir = args.output_dir
+
+    if df.empty:
+        raise SystemExit("Aucune annonce automobile valide dans le CSV.")
 
     print(f"CSV charge: {args.input}")
     print(f"Lignes: {len(df)} | Marques: {df['marque'].nunique()} | Modeles: {df['modele'].nunique()}")
