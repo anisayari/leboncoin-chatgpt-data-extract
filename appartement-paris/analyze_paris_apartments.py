@@ -16,9 +16,13 @@ def parse_args() -> argparse.Namespace:
         description="Analyse tous les CSV du dossier appartement-paris et genere des graphes."
     )
     parser.add_argument(
+        "--input-dir", type=Path, default=base_dir,
+        help="Dossier contenant les CSV à analyser",
+    )
+    parser.add_argument(
         "--input-glob",
         default="*.csv",
-        help="Pattern de CSV a charger depuis appartement-paris (ex: *.csv)",
+        help="Motif relatif au dossier des CSV (ex: *.csv)",
     )
     parser.add_argument(
         "--output-dir",
@@ -39,6 +43,8 @@ def parse_args() -> argparse.Namespace:
         help="Prix max conserve dans l'analyse (EUR).",
     )
     args = parser.parse_args()
+    if not args.input_glob.strip() or Path(args.input_glob).is_absolute():
+        parser.error("--input-glob attend un motif relatif au dossier --input-dir.")
     if args.min_arr_listings < 1 or not 0 < args.max_price < float("inf"):
         parser.error("Le seuil et le plafond doivent être strictement positifs.")
     return args
@@ -49,7 +55,8 @@ def save_figure(fig, output_dir: Path, name: str) -> None:
     html_path = output_dir / f"{name}.html"
     png_path = output_dir / f"{name}.png"
 
-    fig.write_html(str(html_path), include_plotlyjs="cdn")
+    # Une seule copie locale de Plotly pour tous les rapports du dossier.
+    fig.write_html(str(html_path), include_plotlyjs="directory")
     try:
         fig.write_image(str(png_path), width=1400, height=800, scale=2)
         print(f"[OK] HTML + PNG: {name}")
@@ -60,12 +67,24 @@ def save_figure(fig, output_dir: Path, name: str) -> None:
 
 
 def to_numeric(series: pd.Series) -> pd.Series:
-    cleaned = (
-        series.astype(str)
-        .str.replace(r"\s+", "", regex=True)
-        .str.replace(",", ".", regex=False)
-    )
-    return pd.to_numeric(cleaned, errors="coerce").replace([float("inf"), -float("inf")], None).astype(float)
+    """Accepter les milliers groupés par trois, sans fusionner des chiffres isolés."""
+    text = series.astype("string").str.strip()
+    spaces = "[ \u00a0\u2009\u202f]"
+    integer = rf"(?:[0-9]+|[0-9]{{1,3}}(?:{spaces}[0-9]{{3}})+)"
+    valid = text.str.fullmatch(rf"[+-]?(?:{integer}(?:[.,][0-9]+)?|[.,][0-9]+)")
+    cleaned = text.where(valid).str.replace(spaces, "", regex=True).str.replace(",", ".", regex=False)
+    values = pd.to_numeric(cleaned, errors="coerce").astype(float)
+    return values.where(values.abs() < float("inf"))
+
+
+def publication_dates(series: pd.Series) -> pd.Series:
+    # dayfirst seul peut inverser mois et jour pour sauver une date invalide.
+    text = series.str.strip()
+    month = r"(?:0?[1-9]|1[0-2])"
+    french = rf"[0-9]{{1,2}}[-./]{month}[-./](?:[0-9]{{2}}|[0-9]{{4}})"
+    iso = rf"[0-9]{{4}}[-./]{month}[-./][0-9]{{1,2}}"
+    valid = text.str.fullmatch(rf"(?:{french}|{iso})(?:[ T].*)?")
+    return pd.to_datetime(text.where(valid), format="mixed", dayfirst=True, errors="coerce", utc=True)
 
 
 def load_data(base_dir: Path, input_glob: str) -> tuple[pd.DataFrame, list[Path]]:
@@ -89,10 +108,9 @@ def load_data(base_dir: Path, input_glob: str) -> tuple[pd.DataFrame, list[Path]
 
     frames = []
     for csv_path in csv_files:
-        df = pd.read_csv(
-            csv_path, keep_default_na=False,
-            dtype={"id": "string", "arrondissement": "string", "date_publication": "string"},
-        )
+        df = pd.read_csv(csv_path, keep_default_na=False, dtype="string")
+        if not isinstance(df.index, pd.RangeIndex):
+            raise ValueError(f"{csv_path.name} — trop de champs, vérifier les virgules et les guillemets")
         missing = [c for c in required_cols if c not in df.columns]
         if missing:
             raise ValueError(f"{csv_path.name} — colonnes manquantes {missing}")
@@ -107,9 +125,7 @@ def load_data(base_dir: Path, input_glob: str) -> tuple[pd.DataFrame, list[Path]
     for col in ["prix", "surface_m2", "nb_pieces", "nb_chambres"]:
         df_all[col] = to_numeric(df_all[col])
 
-    df_all["date_publication"] = pd.to_datetime(
-        df_all["date_publication"], format="mixed", dayfirst=True, errors="coerce", utc=True
-    )
+    df_all["date_publication"] = publication_dates(df_all["date_publication"])
     df_all["arrondissement"] = (
         df_all["arrondissement"].str.strip()
         .replace({"75116": "75016", "": "Inconnu"})
@@ -128,14 +144,13 @@ def load_data(base_dir: Path, input_glob: str) -> tuple[pd.DataFrame, list[Path]
     df = df_all[(df_all["prix"] > 0) & (df_all["surface_m2"] > 0)].copy()
     df["prix_m2"] = df["prix"] / df["surface_m2"]
 
-    return df, csv_files
+    return df[df["prix_m2"].between(0, float("inf"), inclusive="neither")].copy(), csv_files
 
 
 def main() -> None:
     args = parse_args()
-    base_dir = Path(__file__).resolve().parent
     output_dir = args.output_dir
-    df, csv_files = load_data(base_dir, args.input_glob)
+    df, csv_files = load_data(args.input_dir, args.input_glob)
     df = df[df["prix"] <= args.max_price].copy()
 
     if df.empty:
@@ -147,8 +162,8 @@ def main() -> None:
     print(
         "Lignes uniques (id dedupe): "
         f"{len(df)} | Arrondissements: {df['arrondissement'].nunique()} | "
-        f"Prix median: {df['prix'].median():.0f} EUR | Surface mediane: {df['surface_m2'].median():.0f} m2 | "
-        f"Cap prix: <= {args.max_price:.0f} EUR"
+        f"Prix median: {df['prix'].median():.2f} EUR | Surface mediane: {df['surface_m2'].median():.2f} m2 | "
+        f"Cap prix: <= {args.max_price:.2f} EUR"
     )
 
     by_arr_count = (
@@ -168,6 +183,7 @@ def main() -> None:
         color_continuous_scale="Blues",
     )
     fig.update_layout(template="plotly_white", xaxis_title="Arrondissement", yaxis_title="Nb annonces")
+    fig.update_xaxes(type="category")
     save_figure(fig, output_dir, "01_annonces_par_arrondissement")
 
     by_arr_price = (
@@ -194,6 +210,10 @@ def main() -> None:
         xaxis_title="Arrondissement",
         yaxis_title="Prix median au m2 (EUR)",
     )
+    fig.update_xaxes(type="category")
+    if by_arr_price.empty:
+        fig.add_annotation(text="Aucun arrondissement n’atteint ce seuil.", showarrow=False,
+                           x=0.5, y=0.5, xref="paper", yref="paper")
     save_figure(fig, output_dir, "02_prix_m2_par_arrondissement")
 
     fig = px.histogram(
@@ -254,6 +274,10 @@ def main() -> None:
         xaxis_title="Nombre de pieces",
         yaxis_title="Prix au m2 (EUR)",
     )
+    fig.update_xaxes(type="category")
+    if box_df.empty:
+        fig.add_annotation(text="Nombre de pièces indisponible.", showarrow=False,
+                           x=0.5, y=0.5, xref="paper", yref="paper")
     save_figure(fig, output_dir, "06_variance_prix_m2_par_pieces")
 
     dpe_order = ["A", "B", "C", "D", "E", "F", "G", "N", "V", "NA"]
@@ -290,4 +314,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except pd.errors.EmptyDataError:
+        raise SystemExit("Le fichier CSV est vide ou ne contient aucun en-tête.") from None
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Échec de l’analyse — {error}") from None

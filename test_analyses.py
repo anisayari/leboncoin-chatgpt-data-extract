@@ -1,9 +1,16 @@
+import io
+import json
+import sys
 import unittest
+from contextlib import redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pandas as pd
+import plotly.graph_objects as go
+from plotly.offline import get_plotlyjs
 
 
 def load_module(name, folder):
@@ -106,3 +113,119 @@ class AnalysesTests(unittest.TestCase):
         self.assertEqual(prices.groupby("libelle").prix_eur.mean().to_dict(), {
             "Alpha · X": 14000, "Beta · X": 50000,
         })
+
+    def test_groupements_decimaux_francais(self):
+        values = pd.Series(["1 000,05", " 1\u00a0234 ", "2\u202f345,25", "+.5", "00.75"])
+        invalid = pd.Series(["12 34", "12 000 0", "1,2 0", "1\t200", "12\n500", "1e3", "1.0,2", "inf", ""])
+        for module in (paris, cars):
+            with self.subTest(module=module.__name__):
+                self.assertEqual(list(module.to_numeric(values)), [1000.05, 1234, 2345.25, 0.5, 0.75])
+                self.assertTrue(module.to_numeric(invalid).isna().all())
+
+    def test_virgule_non_protegee_ne_decale_pas_les_identifiants(self):
+        # Pandas peut interpréter la première colonne comme un index implicite.
+        paths = [
+            ("auto.csv", "id,marque,modele,annee,km,prix_eur\n001,A,B,2020,1200,12000,50\n"),
+            ("paris.csv", "id,prix,surface_m2,nb_pieces,nb_chambres,dpe,arrondissement,"
+             "type_vendeur,date_publication,lien\n001,120000,50,20,1,1,B,75001,pro,01/10/2025,\n"),
+        ]
+        for name, text in paths:
+            path = self.root / name
+            path.write_text(text, encoding="utf-8")
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "champs"):
+                if name == "auto.csv":
+                    cars.load_data(path)
+                else:
+                    paris.load_data(self.root, name)
+
+    def test_annees_et_prix_invalides_ne_contribuent_pas_a_la_moyenne(self):
+        row = dict(id="1", marque="X", modele="90", annee="2024", km="1 100", prix_eur="12 000,50")
+        path = self.root / "cars.csv"
+        pd.DataFrame([row, dict(row, id="2", annee="2024.5"), dict(row, id="3", annee="0"),
+                      dict(row, id="4", prix_eur="12 34"), dict(row, id="5", km="8 00")]).to_csv(
+            path, index=False
+        )
+        df = cars.load_data(path)
+        self.assertEqual(df.id.tolist(), ["1"])
+        self.assertEqual(df.prix_eur.mean(), 12000.50)
+
+    def test_calcul_du_prix_au_metre_carre_reste_fini(self):
+        flat = dict(id="01", prix="120 000,00", surface_m2="20,5", nb_pieces=1, nb_chambres=0,
+                    dpe="B", arrondissement="75001", type_vendeur="pro", date_publication="", lien="")
+        path = self.root / "paris.csv"
+        pd.DataFrame([flat, dict(flat, id="02", surface_m2="0." + "0" * 304 + "1"),
+                      dict(flat, id="03", surface_m2="1 2"), dict(flat, id="04", prix="12 34")]).to_csv(
+            path, index=False
+        )
+        df, _ = paris.load_data(self.root, path.name)
+        self.assertEqual(df.id.tolist(), ["01"])
+        self.assertAlmostEqual(df.prix_m2.median(), 120000 / 20.5)
+
+    def test_separateur_dans_le_nom_du_modele(self):
+        df = pd.DataFrame([
+            {"marque": "A", "modele": "B · C", "prix_eur": 1500},
+            {"marque": "A · B", "modele": "C", "prix_eur": 4000},
+        ])
+        ranking, prices = cars.model_comparison(df, 2)
+        self.assertTrue(ranking.libelle.is_unique)
+        self.assertEqual(sorted(prices.groupby("libelle").prix_eur.mean()), [1500, 4000])
+
+    def test_deux_rapports_interactifs_hors_ligne_sur_csv_temporaires(self):
+        flat = dict(id="01", prix="120 000,50", surface_m2="20", nb_pieces="", nb_chambres=0,
+                    dpe="B", arrondissement="75016", type_vendeur="pro", date_publication="", lien="")
+        car = dict(id="1", marque="X", modele="90", annee=2024, km="1 100", prix_eur="12 000,50")
+        pd.DataFrame([flat, dict(flat, id="02", arrondissement="75116", prix="200000"),
+                      dict(flat, id="03", prix="12 34"), dict(flat, id="04", prix="250000")]).to_csv(
+            self.root / "appartements.csv", index=False
+        )
+        pd.DataFrame([car, dict(car, id="2", prix_eur="12 34")]).to_csv(self.root / "autos.csv", index=False)
+
+        def data(output, number):
+            html = next(output.glob(f"{number:02}_*.html")).read_text(encoding="utf-8")
+            arguments = html.split("Plotly.newPlot(", 1)[1].split(",", 1)[1].lstrip()
+            return json.JSONDecoder().raw_decode(arguments)[0][0]
+
+        for module, options in [
+            (paris, ["--input-dir", str(self.root), "--input-glob", "appartements.csv"]),
+            (cars, ["--input", str(self.root / "autos.csv")]),
+        ]:
+            with self.subTest(module=module.__name__):
+                output = self.root / module.__name__
+                args = [module.__file__, *options, "--output-dir", str(output)]
+                with patch.object(sys, "argv", args), patch.object(go.Figure, "write_image", side_effect=ImportError):
+                    with redirect_stdout(io.StringIO()) as summary:
+                        module.main()
+                self.assertTrue((output / "plotly.min.js").read_text(encoding="utf-8") == get_plotlyjs())
+                pages = list(output.glob("*.html"))
+                self.assertEqual(len(pages), 8)
+                for page in pages:
+                    html = page.read_text(encoding="utf-8")
+                    self.assertIn('src="plotly.min.js"', html)
+                    self.assertNotIn('src="https://', html)
+                if module is paris:
+                    self.assertEqual(data(output, 1)["x"], ["75016"])
+                    self.assertEqual(data(output, 1)["y"], [2])
+                    self.assertAlmostEqual(data(output, 2)["y"][0], 8000.0125)
+                    self.assertIn("160000.25 EUR", summary.getvalue())
+                    message = "indisponible"
+                    number = "06"
+                else:
+                    self.assertEqual(data(output, 1)["y"], [1])
+                    self.assertEqual(data(output, 5)["y"], [12000.50])
+                    message = "seuil"
+                    number = "04"
+                empty = next(output.glob(f"{number}_*.html")).read_text(encoding="utf-8")
+                self.assertIn('"annotations"', empty)
+                self.assertIn(message, empty)
+
+    def test_date_invalide_ou_relative_ne_remplace_pas_une_version_datee(self):
+        values = pd.Series(["14/02/2025", "2025-02-14", "14/02/2025 16:00:00+02:00", "2025-02-14T14:00Z",
+                            "02/14/2025", "2025-14-02", "31/02/2025", "today", "2026", "2025-12"])
+        for module in (paris, cars):
+            with self.subTest(module=module.__name__):
+                dates = module.publication_dates(values)
+                self.assertEqual(dates.iloc[0], pd.Timestamp("2025-02-14", tz="UTC"))
+                self.assertEqual(dates.iloc[1], dates.iloc[0])
+                self.assertEqual(dates.iloc[2], pd.Timestamp("2025-02-14 14:00:00", tz="UTC"))
+                self.assertEqual(dates.iloc[3], dates.iloc[2])
+                self.assertTrue(dates.iloc[4:].isna().all())

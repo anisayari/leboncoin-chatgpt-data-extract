@@ -38,6 +38,29 @@ Le nombre historique de modèles correspond aux libellés sans la marque. Les gr
 historiques du dépôt ont été générés avant celle-ci. La commande de la
 section 11 permet de les recalculer.
 
+### Vérifier ses propres fichiers
+
+Les nombres acceptent un point ou une virgule décimale et des milliers
+séparés par espaces, par groupes de trois. Avec une virgule pour séparer
+les colonnes du CSV, écrivez par exemple `"12 000,50"` entre guillemets.
+Les valeurs comme `12 34` ou `1e3` sont écartées. Un décalage de colonnes
+à cause d’une virgule non protégée peut interrompre l’analyse.
+Seules les dates complètes au format français ou ISO sont prises en compte
+pour départager les annonces. Une date relative ou incohérente est traitée
+comme une date manquante.
+
+Les années doivent être des entiers positifs. Le seuil
+`--min-brand-listings` ne s’applique qu’au classement des prix moyens
+par marque. Si aucune marque n’atteint ce seuil, le graphique le signale.
+
+### Consulter les nouveaux graphiques hors ligne
+
+Choisissez un dossier de sortie vide avec `--output-dir`. La commande y
+écrit les huit pages HTML et une copie de `plotly.min.js`. Conservez ce
+fichier à côté des pages, y compris lors d’un déplacement du dossier.
+Les HTML restent interactifs sans connexion et sans export PNG.
+Les pages historiques du dépôt ne sont pas régénérées automatiquement.
+
 ## 2) Apercu du dataset
 
 - Lignes brutes `2 300`, annonces uniques `2 095`

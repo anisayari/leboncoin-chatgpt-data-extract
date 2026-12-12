@@ -48,7 +48,8 @@ def save_figure(fig, output_dir: Path, name: str) -> None:
     html_path = output_dir / f"{name}.html"
     png_path = output_dir / f"{name}.png"
 
-    fig.write_html(str(html_path), include_plotlyjs="cdn")
+    # Une seule copie locale de Plotly pour tous les rapports du dossier.
+    fig.write_html(str(html_path), include_plotlyjs="directory")
     try:
         fig.write_image(str(png_path), width=1400, height=800, scale=2)
         print(f"[OK] HTML + PNG: {name}")
@@ -58,32 +59,49 @@ def save_figure(fig, output_dir: Path, name: str) -> None:
         print(f"[OK] HTML: {name} (PNG non exporté, vérifier kaleido==0.2.1)")
 
 
+def to_numeric(series: pd.Series) -> pd.Series:
+    """Accepter les milliers groupés par trois, sans fusionner des chiffres isolés."""
+    text = series.astype("string").str.strip()
+    spaces = "[ \u00a0\u2009\u202f]"
+    integer = rf"(?:[0-9]+|[0-9]{{1,3}}(?:{spaces}[0-9]{{3}})+)"
+    valid = text.str.fullmatch(rf"[+-]?(?:{integer}(?:[.,][0-9]+)?|[.,][0-9]+)")
+    cleaned = text.where(valid).str.replace(spaces, "", regex=True).str.replace(",", ".", regex=False)
+    values = pd.to_numeric(cleaned, errors="coerce").astype(float)
+    return values.where(values.abs() < float("inf"))
+
+
+def publication_dates(series: pd.Series) -> pd.Series:
+    # dayfirst seul peut inverser mois et jour pour sauver une date invalide.
+    text = series.str.strip()
+    month = r"(?:0?[1-9]|1[0-2])"
+    french = rf"[0-9]{{1,2}}[-./]{month}[-./](?:[0-9]{{2}}|[0-9]{{4}})"
+    iso = rf"[0-9]{{4}}[-./]{month}[-./][0-9]{{1,2}}"
+    valid = text.str.fullmatch(rf"(?:{french}|{iso})(?:[ T].*)?")
+    return pd.to_datetime(text.where(valid), format="mixed", dayfirst=True, errors="coerce", utc=True)
+
+
 def load_data(csv_path: Path) -> pd.DataFrame:
     if not csv_path.exists():
         raise FileNotFoundError(f"CSV introuvable: {csv_path}")
 
-    df = pd.read_csv(
-        csv_path, keep_default_na=False,
-        dtype={"id": "string", "marque": "string", "modele": "string", "date_publication": "string"},
-    )
+    df = pd.read_csv(csv_path, keep_default_na=False, dtype="string")
+    if not isinstance(df.index, pd.RangeIndex):
+        raise ValueError(f"{csv_path.name} — trop de champs, vérifier les virgules et les guillemets")
     required = ["id", "marque", "modele", "annee", "km", "prix_eur"]
     missing = [column for column in required if column not in df]
     if missing:
         raise ValueError(f"{csv_path.name} — colonnes manquantes {missing}")
 
     for col in ["annee", "km", "prix_eur"]:
-        text = df[col].astype("string").str.replace(r"\s+", "", regex=True)
-        df[col] = pd.to_numeric(text.str.replace(",", ".", regex=False), errors="coerce")
-        df[col] = df[col].replace([float("inf"), -float("inf")], pd.NA)
+        df[col] = to_numeric(df[col])
 
     for col in ["id", "marque", "modele"]:
         df[col] = df[col].astype("string").str.strip().replace("", pd.NA)
     df = df.dropna(subset=required)
-    df = df[(df["prix_eur"] > 0) & (df["km"] >= 0)].copy()
+    valid_year = (df["annee"] > 0) & (df["annee"] % 1 == 0)
+    df = df[valid_year & (df["prix_eur"] > 0) & (df["km"] >= 0)].copy()
     if "date_publication" in df:
-        df["date_publication"] = pd.to_datetime(
-            df["date_publication"], format="mixed", dayfirst=True, errors="coerce", utc=True
-        )
+        df["date_publication"] = publication_dates(df["date_publication"])
         df = df.sort_values("date_publication", kind="stable", na_position="first")
     # Une annonce republiée ne doit pas peser davantage dans les statistiques.
     df = df.drop_duplicates(subset="id", keep="last")
@@ -98,6 +116,9 @@ def model_comparison(df: pd.DataFrame, limit: int) -> tuple[pd.DataFrame, pd.Dat
         .sort_values("annonces", ascending=False, kind="stable").head(limit).copy()
     )
     ranking["libelle"] = ranking["marque"] + " · " + ranking["modele"]
+    if ranking["libelle"].duplicated().any():
+        # Le séparateur peut faire partie du nom de la marque ou du modèle.
+        ranking["libelle"] = ranking["marque"].map(repr) + " · " + ranking["modele"].map(repr)
     prices = ranking.merge(df[keys + ["prix_eur"]], on=keys, validate="one_to_many")
     return ranking, prices
 
@@ -126,6 +147,7 @@ def main() -> None:
         color_continuous_scale="Blues",
     )
     fig.update_layout(template="plotly_white", xaxis_title="Marque", yaxis_title="Nb annonces")
+    fig.update_xaxes(type="category")
     save_figure(fig, output_dir, "01_marques_plus_representees")
 
     top_models, price_by_model = model_comparison(df, args.top_models)
@@ -186,6 +208,10 @@ def main() -> None:
         xaxis_title="Marque",
         yaxis_title="Prix moyen (EUR)",
     )
+    fig.update_xaxes(type="category")
+    if expensive_brands.empty:
+        fig.add_annotation(text="Aucune marque n’atteint ce seuil.", showarrow=False,
+                           x=0.5, y=0.5, xref="paper", yref="paper")
     save_figure(fig, output_dir, "04_marques_plus_cheres")
 
     fig = px.box(
@@ -257,4 +283,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except pd.errors.EmptyDataError:
+        raise SystemExit("Le fichier CSV est vide ou ne contient aucun en-tête.") from None
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Échec de l’analyse — {error}") from None

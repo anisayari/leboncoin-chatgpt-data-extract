@@ -40,6 +40,31 @@ les arrondir à l’entier inférieur.
 Les graphiques historiques ont été générés avant cette correction.
 La commande ci-dessus permet de les recalculer.
 
+### Vérifier ses propres fichiers
+
+Les nombres acceptent un point ou une virgule décimale et des milliers
+séparés par espaces, par groupes de trois. Avec une virgule pour séparer
+les colonnes du CSV, écrivez par exemple `"12 000,50"` entre guillemets.
+Les valeurs comme `12 34` ou `1e3` sont écartées. Un décalage de colonnes
+à cause d’une virgule non protégée peut interrompre l’analyse.
+Seules les dates complètes au format français ou ISO sont prises en compte
+pour départager les annonces. Une date relative ou incohérente est traitée
+comme une date manquante.
+
+Pour analyser exclusivement vos propres fichiers, ajoutez
+`--input-dir dossier-local --input-glob "lot-*.csv"` à la commande.
+Le seuil `--min-arr-listings` ne s’applique qu’au graphique de comparaison
+des prix au mètre carré. Les annonces dont la surface, le prix ou le
+prix au mètre carré est invalide sont écartées.
+
+### Consulter les nouveaux graphiques hors ligne
+
+Choisissez un dossier de sortie vide avec `--output-dir`. La commande y
+écrit les huit pages HTML et une copie de `plotly.min.js`. Conservez ce
+fichier à côté des pages, y compris lors d’un déplacement du dossier.
+Les HTML restent interactifs sans connexion et sans export PNG.
+Les pages historiques du dépôt ne sont pas régénérées automatiquement.
+
 ## 2) Snapshot actuel
 
 Sur les fichiers presents actuellement:
